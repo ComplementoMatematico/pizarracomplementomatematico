@@ -626,6 +626,23 @@ canvas#board{touch-action:none;}
   @media(max-width:600px){ .cm-timer{right:8px;top:8px;width:208px;} .cmt-glass canvas{width:126px;height:156px;} .cmt-time{font-size:36px;} }
   @media (prefers-reduced-motion:reduce){ .cm-timer.ring,.cmt-time.done{animation:none;} }
 
+  /* ── Diálogo «Guardar como» (nombre del archivo al exportar) ── */
+  .cm-save{position:fixed;inset:0;z-index:300;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(8,14,30,.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);}
+  .cm-save[hidden]{display:none;}
+  .cm-save-box{width:min(440px,100%);background:radial-gradient(120% 90% at 50% 0%,#24407e 0%,#1a2e62 45%,#111f45 100%);color:#eaeef7;border:1px solid rgba(236,200,94,.35);border-radius:18px;box-shadow:0 24px 60px rgba(6,12,30,.6);padding:18px 18px 16px;}
+  .cm-save-box h3{margin:0 0 4px;font:600 18px 'Playfair Display',Georgia,serif;color:#f5e6be;}
+  .cm-save-box p{margin:0 0 12px;font-size:12.5px;color:#aebddb;}
+  .cm-save-row{display:flex;align-items:stretch;border-radius:11px;overflow:hidden;border:1px solid rgba(255,255,255,.18);background:#0b1628;}
+  .cm-save-row:focus-within{border-color:#ecc85e;box-shadow:0 0 0 3px rgba(217,169,43,.25);}
+  .cm-save-row input{flex:1;min-width:0;border:none;outline:none;background:transparent;color:#f7ead0;font:500 16px Inter,system-ui,sans-serif;padding:11px 12px;user-select:text;-webkit-user-select:text;}
+  .cm-save-ext{display:flex;align-items:center;padding:0 12px;font:600 13px Inter,system-ui,sans-serif;color:#ecc85e;background:rgba(217,169,43,.12);}
+  .cm-save-chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 2px;}
+  .cm-save-chips button{height:28px;padding:0 10px;border-radius:999px;font:600 11.5px Inter,system-ui,sans-serif;color:#dfe7f5;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);}
+  .cm-save-btns{display:flex;justify-content:flex-end;gap:8px;margin-top:14px;}
+  .cm-save-btns button{height:40px;padding:0 16px;border-radius:10px;font:600 13.5px Inter,system-ui,sans-serif;color:#dfe7f5;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);}
+  .cm-save-btns .ok{color:#142449;border:none;background:linear-gradient(180deg,#f1d27a,#d9a92b);box-shadow:0 6px 16px rgba(217,169,43,.35);}
+  @media (hover:hover){ .cm-save-chips button:hover{border-color:#ecc85e88;color:#fff;} .cm-save-btns button:hover{filter:brightness(1.1);} }
+
   /* ── Lógica y Conjuntos ── */
   .lx-panel{position:absolute;z-index:56;top:16px;right:16px;width:min(1180px,96vw);height:min(840px,88vh);max-width:calc(100% - 16px);max-height:calc(100% - 16px);background:var(--slate);border:1px solid rgba(255,255,255,.1);border-radius:16px;box-shadow:var(--shadow);display:none;flex-direction:column;overflow:hidden;color:#eaeef7;}
   .lx-panel.open{display:flex;}
@@ -1134,6 +1151,15 @@ canvas#board{touch-action:none;}
       </div>
     </div>
 
+    <div class="cm-save" id="cm-save" role="dialog" aria-modal="true" aria-labelledby="cm-save-title" hidden>
+      <form class="cm-save-box" id="cm-save-form" autocomplete="off">
+        <h3 id="cm-save-title">Guardar PDF</h3>
+        <p id="cm-save-sub">Ponle un nombre para encontrarlo fácil entre tus apuntes.</p>
+        <label class="cm-save-row"><input id="cm-save-input" type="text" spellcheck="false" aria-label="Nombre del archivo" maxlength="90"><span class="cm-save-ext" id="cm-save-ext">.pdf</span></label>
+        <div class="cm-save-chips" id="cm-save-chips"></div>
+        <div class="cm-save-btns"><button type="button" id="cm-save-cancel">Cancelar</button><button type="submit" class="ok" id="cm-save-ok">Descargar</button></div>
+      </form>
+    </div>
     <div class="toast" id="toast"></div>
   </div>
 
@@ -3038,15 +3064,46 @@ canvas#board{touch-action:none;}
     const d=new Date(), p=n=>String(n).padStart(2,'0');
     return slug+'-'+d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'.'+ext;
   }
+  /* ── «Guardar como»: pedir el nombre del archivo antes de descargar ──
+     Sugiere el último nombre usado (así el PDF y su respaldo quedan con el mismo nombre) o
+     «Tema del encabezado + fecha». Devuelve el nombre sin extensión, o null si se cancela. */
+  const SAVE_KEY='cm-pizarra-export-name';
+  const todayISO=()=>{ const d=new Date(), p=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate()); };
+  function cleanFileName(t){ return String(t||'').replace(/[\\/:*?"<>|\u0000-\u001f]+/g,' ').replace(/\s+/g,' ').replace(/^[\s.]+|[\s.]+$/g,'').slice(0,90); }
+  function defaultFileBase(){ let last=''; try{ last=localStorage.getItem(SAVE_KEY)||''; }catch(_){}
+    return last || cleanFileName((hfSection||'Pizarra')+' '+todayISO()); }
+  function askFileName(ext, title, suggestion){
+    const dlg=document.getElementById('cm-save'), form=document.getElementById('cm-save-form'), inp=document.getElementById('cm-save-input'), chips=document.getElementById('cm-save-chips');
+    if(!dlg) return Promise.resolve(cleanFileName(suggestion||defaultFileBase()));
+    closePopovers?.();
+    document.getElementById('cm-save-title').textContent=title;
+    document.getElementById('cm-save-ext').textContent='.'+ext;
+    const base=cleanFileName(suggestion||defaultFileBase()); inp.value=base;
+    // atajos: tema del encabezado, fecha de hoy y página actual
+    const opts=[]; if(hfSection) opts.push(['Tema: '+hfSection, ()=>hfSection]);
+    opts.push(['+ fecha '+todayISO(), v=>(v.replace(/\s*\d{4}-\d{2}-\d{2}$/,'')+' '+todayISO()).trim()]);
+    opts.push(['Apuntes '+todayISO(), ()=>'Apuntes '+todayISO()]);
+    chips.replaceChildren(...opts.map(([lab,fn])=>{ const b=document.createElement('button'); b.type='button'; b.textContent=lab; b.onclick=()=>{ inp.value=cleanFileName(fn(inp.value)); inp.focus(); }; return b; }));
+    dlg.hidden=false; setTimeout(()=>{ inp.focus(); inp.select(); },30);
+    return new Promise(res=>{
+      const done=v=>{ dlg.hidden=true; form.onsubmit=null; document.getElementById('cm-save-cancel').onclick=null; dlg.onkeydown=null; dlg.onpointerdown=null; res(v); };
+      form.onsubmit=e=>{ e.preventDefault(); const v=cleanFileName(inp.value)||base||'Pizarra'; try{ localStorage.setItem(SAVE_KEY, v.replace(/ \(p[áa]g[^)]*\)$/,'')); }catch(_){} done(v); };
+      document.getElementById('cm-save-cancel').onclick=()=>done(null);
+      dlg.onkeydown=e=>{ e.stopPropagation(); if(e.key==='Escape'){ e.preventDefault(); done(null); } };
+      dlg.onpointerdown=e=>{ e.stopPropagation(); if(e.target===dlg) done(null); };
+    });
+  }
   // list: índices de página (desde 0) a exportar; sin lista, todas las páginas con contenido.
   async function exportPDF(list){
     document.querySelectorAll('.popover').forEach(p=>p.classList.remove('open'));
+    const all=!Array.isArray(list), PH0=pageH();
+    const pages=all? [...Array(Math.max(1, Math.ceil((contentBottom()+40)/PH0))).keys()] : list;
+    const name=await askFileName('pdf', all?'Guardar PDF':'Guardar páginas en PDF', all? null : defaultFileBase()+' (pág '+rangeLabel(pages).replace(/_/g,', ')+')');
+    if(name==null) return;
     toast('Generando PDF…');
     try{
       const jspdf = await ensureJsPDF();
       const PW=pageW(), PH=pageH(), es=2;
-      const all=!Array.isArray(list);
-      const pages=all? [...Array(Math.max(1, Math.ceil((contentBottom()+40)/PH))).keys()] : list;
       const pdf=new jspdf.jsPDF({ orientation: orient==='portrait'?'portrait':'landscape', unit:'pt', format:'letter' });
       const ptW = orient==='portrait'?612:792, ptH = orient==='portrait'?792:612;
       const off=document.createElement('canvas'); off.width=PW*es; off.height=PH*es; const oc=off.getContext('2d');
@@ -3056,20 +3113,21 @@ canvas#board{touch-action:none;}
         if(i>0) pdf.addPage('letter', orient==='portrait'?'portrait':'landscape');
         pdf.addImage(off.toDataURL('image/png'), 'PNG', 0, 0, ptW, ptH, undefined, 'FAST');   // comprimido: sin esto, ~13 MB por hoja
       });
-      pdf.save(all? exportName('pdf') : exportName('pdf').replace(/\.pdf$/, '-pag-'+rangeLabel(pages)+'.pdf'));
+      pdf.save(name+'.pdf');
       toast(pages.length>1?`PDF exportado (${pages.length} páginas)`:'PDF exportado'+(all?'':' (página '+(pages[0]+1)+')'));
     }catch(err){ toast('No se pudo generar el PDF (¿sin conexión?)'); }
   }
   // [0,1,2,4] → "1-3_5" (para el nombre del archivo)
   function rangeLabel(a){ const out=[]; for(let i=0;i<a.length;){ let j=i; while(j+1<a.length&&a[j+1]===a[j]+1) j++; out.push(j>i?(a[i]+1)+'-'+(a[j]+1):String(a[i]+1)); i=j+1; } return out.join('_').slice(0,40); }
 
-  function exportPNG(){
+  async function exportPNG(){
     document.querySelectorAll('.popover').forEach(p=>p.classList.remove('open'));
+    const name=await askFileName('png','Guardar imagen'); if(name==null) return;
     const PW=pageW(), es=2;
     const totalH=Math.max(pageH(), contentBottom()+60);
     const off=document.createElement('canvas'); off.width=PW*es; off.height=Math.ceil(totalH*es); const oc=off.getContext('2d');
     paintSlice(oc, 0, es);   // paintSlice cubre toda la altura del canvas destino
-    off.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=exportName('png'); a.click(); URL.revokeObjectURL(a.href); toast('Imagen exportada'); });
+    off.toBlob(b=>{ const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=name+'.png'; a.click(); URL.revokeObjectURL(a.href); toast('Imagen exportada'); });
   }
   document.getElementById('exp-pdf').onclick=exportPDF;
   document.getElementById('exp-png').onclick=exportPNG;
@@ -3095,16 +3153,16 @@ canvas#board{touch-action:none;}
   // Imágenes de las páginas elegidas: 1 → PNG; varias → en tablet/celular, menú Compartir (Guardar en Fotos/Archivos); si no, un .zip.
   async function exportPagesImages(list){
     if(!list.length) return;
+    const base=await askFileName(list.length>1?'zip':'png', list.length>1?'Guardar imágenes de las páginas':'Guardar imagen de la página'); if(base==null) return;
     toast(list.length>1?`Generando ${list.length} imágenes…`:'Generando imagen…');
-    const base=exportName('png').replace(/\.png$/,'');
-    const files=[]; for(const k of list){ const b=await pageBlob(k); files.push({name:base+'-pag-'+String(k+1).padStart(2,'0')+'.png', blob:b}); }
+    const files=[]; for(const k of list){ const b=await pageBlob(k); files.push({name:base+(list.length>1?' - pág '+String(k+1).padStart(2,'0'):'')+'.png', blob:b}); }
     if(files.length===1){ downloadBlob(files[0].blob, files[0].name); toast('Imagen exportada (página '+(list[0]+1)+')'); return; }
     const coarse=window.matchMedia && matchMedia('(pointer:coarse)').matches;
     if(coarse && navigator.canShare){ try{ const fl=files.map(f=>new File([f.blob],f.name,{type:'image/png'}));
         if(navigator.canShare({files:fl})){ await navigator.share({files:fl, title:'Páginas de la pizarra'}); toast(files.length+' imágenes listas'); return; } }
       catch(err){ if(err&&err.name==='AbortError') return; } }
     try{ const JSZip=await ensureJSZip(), zip=new JSZip(); for(const f of files) zip.file(f.name, f.blob);
-      downloadBlob(await zip.generateAsync({type:'blob'}), base+'-paginas.zip'); toast(files.length+' imágenes exportadas en un .zip');
+      downloadBlob(await zip.generateAsync({type:'blob'}), base+'.zip'); toast(files.length+' imágenes exportadas en un .zip');
     }catch(_){ files.forEach((f,i)=>setTimeout(()=>downloadBlob(f.blob,f.name), i*400)); toast('Descargando '+files.length+' imágenes…'); }
   }
 
@@ -7222,9 +7280,11 @@ canvas#board{touch-action:none;}
   function scheduleSessionSave(){if(!sessionReady)return;clearTimeout(saveTimer);saveTimer=setTimeout(()=>{
     if(drawId!==null||pinch||panId!==null){scheduleSessionSave();return;}
     if(window.requestIdleCallback)requestIdleCallback(()=>persistSession(),{timeout:1500});else persistSession();},1200);}
-  document.getElementById('session-download').onclick=()=>{
+  document.getElementById('session-download').onclick=async()=>{
+    // mismo nombre que el último PDF (así el respaldo editable y su PDF se reconocen juntos)
+    const bname=await askFileName('json','Guardar respaldo editable', defaultFileBase()); if(bname==null) return;
     const blob=new Blob([JSON.stringify(snapshotSession())],{type:'application/json'});
-    const url=URL.createObjectURL(blob), a=document.createElement('a');a.href=url;a.download='pizarra-respaldo-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    const url=URL.createObjectURL(blob), a=document.createElement('a');a.href=url;a.download=bname+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);
   };
   document.getElementById('session-open').onclick=()=>document.getElementById('session-file').click();
   document.getElementById('session-file').onchange=async e=>{
